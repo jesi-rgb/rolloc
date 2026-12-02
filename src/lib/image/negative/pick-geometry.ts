@@ -8,12 +8,13 @@
  * (output uv → input uv), composed from the screen inwards:
  *
  *   CSS flip (canvas `scale(±1, ±1)`) → matte border (border.wgsl)
- *   → crop homography (crop.wgsl) → rotation + zoom (transform.wgsl) → source
+ *   → crop homography (crop.wgsl) → rotation + zoom + perspective (transform.wgsl)
+ *   → source
  *
  * Sizing follows `runMainPasses` in pipeline.ts.
  */
 
-import { rotationCoverZoom } from '../geometry';
+import { transformCoverZoom } from '../geometry';
 import type { LinearSource } from './grid';
 import type { CropQuad, Matrix3x3, TransformParams, Vec3 } from '$lib/types';
 
@@ -134,20 +135,32 @@ export function displayToSourcePixel(nx: number, ny: number, g: PickGeometry): [
 		y = cy;
 	}
 
-	// transform.wgsl, skipped by the pipeline when rotation and zoom are identity.
+	// transform.wgsl, skipped by the pipeline when rotation, zoom and perspective are identity.
 	const zoomUser = t.zoom ?? 1;
-	if (!(Math.abs(t.rotation) < 0.001 && Math.abs(zoomUser - 1) < 0.001)) {
+	if (
+		!(
+			Math.abs(t.rotation) < 0.001 &&
+			Math.abs(zoomUser - 1) < 0.001 &&
+			Math.abs(t.perspectiveH) < 0.0001 &&
+			Math.abs(t.perspectiveV) < 0.0001
+		)
+	) {
 		const srcAspect = w / h;
 		const outAspect = rotW / rotH;
 		const isSwapped = Math.abs(outAspect - 1 / srcAspect) < Math.abs(outAspect - srcAspect);
 		const canvasW = isSwapped ? 1 : srcAspect;
 		const canvasH = isSwapped ? srcAspect : 1;
-		const zoom = zoomUser * rotationCoverZoom(t.rotation, srcAspect);
+		const zoom =
+			zoomUser * transformCoverZoom(t.rotation, srcAspect, t.perspectiveH, t.perspectiveV);
 		const rad = (t.rotation * Math.PI) / 180;
 		const cos = Math.cos(rad);
 		const sin = Math.sin(rad);
-		const px = ((x - 0.5) / zoom) * canvasW;
-		const py = ((y - 0.5) / zoom) * canvasH;
+		// Projective divide: the keystone terms vary the zoom linearly across the output.
+		const qx = x - 0.5;
+		const qy = y - 0.5;
+		const den = zoom + t.perspectiveH * qx + t.perspectiveV * qy;
+		const px = (qx / den) * canvasW;
+		const py = (qy / den) * canvasH;
 		x = (px * cos - py * sin) / srcAspect + 0.5;
 		y = px * sin + py * cos + 0.5;
 	}

@@ -71,7 +71,7 @@
   import SidebarSection from "$lib/components/SidebarSection.svelte";
   import PreviewInfoBar from "$lib/components/PreviewInfoBar.svelte";
   import { detectHorizonCandidates } from "$lib/image/horizon-detect";
-  import { rotationCoverZoom } from "$lib/image/geometry";
+  import { transformCoverZoom } from "$lib/image/geometry";
   import type { HorizonCandidate } from "$lib/image/horizon-detect";
   import type { RgbCounts } from "$lib/image/histogram";
   import { wbShiftsFromLog } from "$lib/image/negative/filtration";
@@ -628,11 +628,11 @@
   /** When true, the crop overlay is visible and editable. */
   let cropModeActive = $state(false);
 
-  /** When true, the crop overlay is in perspective-correction mode. */
-  let perspectiveActive = $state(false);
-
-  /** When true, user is dragging the fine rotation slider — show denser alignment grid. */
-  let fineRotating = $state(false);
+  /**
+   * When true, user is dragging the fine-rotation or a perspective slider —
+   * show denser alignment grid.
+   */
+  let alignDragging = $state(false);
 
   /** Local crop quad state while editing (not yet committed to frame). */
   let localCropQuad = $state<CropQuad | null>(null);
@@ -678,7 +678,6 @@
     } else {
       // Entering crop mode — show full uncropped image
       cropModeActive = true;
-      perspectiveActive = false;
       // Start each crop session free-form.
       cropAspect = null;
       // Initialize local quad from saved state (or default if none)
@@ -689,10 +688,6 @@
       }
       renderUncropped();
     }
-  }
-
-  function togglePerspective(): void {
-    perspectiveActive = !perspectiveActive;
   }
 
   /**
@@ -732,7 +727,6 @@
 
     // Exit crop mode
     cropModeActive = false;
-    perspectiveActive = false;
     localCropQuad = null;
 
     // Re-render with the crop applied
@@ -764,7 +758,6 @@
    */
   function cancelCrop(): void {
     cropModeActive = false;
-    perspectiveActive = false;
     localCropQuad = null;
     // Re-render with the previously saved crop (not the local edits)
     renderFrame();
@@ -1002,7 +995,7 @@
   // ─── Transform handlers ───────────────────────────────────────────────────
 
   /**
-   * Live preview while adjusting transform (rotation, flip).
+   * Live preview while adjusting transform (rotation, perspective, flip, zoom).
    * Renders the GPU canvas immediately with patched transform.
    */
   function onTransformChange(params: TransformParams): void {
@@ -1047,9 +1040,10 @@
   // Auto-straighten workflow:
   // 1. User clicks "Auto" in TransformControls.
   // 2. The frame is rendered in the analysis view — current 90° step only
-  //    (fine rotation zeroed), no crop, no matte — and read back. Zeroing the
-  //    fine rotation keeps clamped corner smear and the matte's straight edges
-  //    out of the analysis and makes the detected angle absolute.
+  //    (fine rotation zeroed), no perspective, no crop, no matte — and read
+  //    back. Zeroing the fine rotation and keystone keeps clamped corner smear
+  //    and the matte's straight edges out of the analysis, makes the detected
+  //    angle absolute and lets the line overlay rotate rigidly.
   // 3. Straight lines are detected (inside the saved crop, if any) and shown
   //    as an overlay; the best one is previewed by rotating the analysis view.
   // 4. Click / ←→ picks another line; Enter/Apply commits base + angle,
@@ -1086,19 +1080,35 @@
 
   /** Cover-zoom growth of the preview vs the (90°-step) analysis render. */
   const horizonPreviewScale = $derived(
-    rotationCoverZoom(
+    transformCoverZoom(
       horizonBaseRotation + horizonPreviewAngle,
       originalWidth / originalHeight,
-    ) / rotationCoverZoom(horizonBaseRotation, originalWidth / originalHeight),
+      0,
+      0,
+    ) /
+      transformCoverZoom(
+        horizonBaseRotation,
+        originalWidth / originalHeight,
+        0,
+        0,
+      ),
   );
 
-  /** The analysis view of `edit`, rotated `delta` degrees past the 90° base. */
+  /**
+   * The analysis view of `edit`, rotated `delta` degrees past the 90° base,
+   * with no crop, matte or perspective.
+   */
   function horizonViewEdit(edit: EffectiveEdit, delta: number): EffectiveEdit {
     return {
       ...edit,
       cropQuad: null,
       inversionParams: { ...edit.inversionParams, borderWidth: 0 },
-      transform: { ...edit.transform, rotation: horizonBaseRotation + delta },
+      transform: {
+        ...edit.transform,
+        rotation: horizonBaseRotation + delta,
+        perspectiveH: 0,
+        perspectiveV: 0,
+      },
     };
   }
 
@@ -1628,9 +1638,7 @@
             value={effectiveCropQuad}
             onChange={onCropChange}
             aspectRatio={cropAspect}
-            {fineRotating}
-            perspective={perspectiveActive}
-            onTogglePerspective={togglePerspective}
+            denseGrid={alignDragging}
           />
         {/if}
 
@@ -1731,21 +1739,19 @@
           />
         </SidebarSection>
 
-        <!-- Transform controls (rotation, flip, crop) -->
+        <!-- Transform controls (crop, rotation, perspective, flip, zoom) -->
         <SidebarSection>
           <TransformControls
             value={effectiveTransform}
             onChange={onTransformChange}
             onCommit={onTransformCommit}
-            onFineRotateDrag={(dragging) => (fineRotating = dragging)}
+            onAlignDrag={(dragging) => (alignDragging = dragging)}
             onAutoStraighten={startHorizonDetection}
             {detectingHorizon}
             onToggleCrop={toggleCropMode}
             cropActive={cropModeActive}
             {cropAspect}
             onCropAspectChange={(a) => (cropAspect = a)}
-            onTogglePerspective={togglePerspective}
-            perspective={perspectiveActive}
           />
         </SidebarSection>
 

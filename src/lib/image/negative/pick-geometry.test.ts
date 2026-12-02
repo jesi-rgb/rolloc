@@ -7,7 +7,7 @@ import type { CropQuad, TransformParams } from '$lib/types';
 const BASE: PickGeometry = {
 	sourceWidth: 400,
 	sourceHeight: 200,
-	transform: { rotation: 0, flipH: false, flipV: false, zoom: 1 },
+	transform: { rotation: 0, flipH: false, flipV: false, zoom: 1, perspectiveH: 0, perspectiveV: 0 },
 	cropQuad: null,
 	borderWidth: 0,
 };
@@ -104,6 +104,28 @@ describe('displayToSourcePixel', () => {
 		// 90 rotated px above centre, i.e. 90 source px right of it.
 		expectPoint(displayToSourcePixel(0.5, 1 - 20 / 220, g), 290, 100);
 		expect(displayToSourcePixel(0.5, 1 - 5 / 220, g)).toBeNull();
+	});
+
+	it('applies a vertical keystone: full width at the top, magnified bottom', () => {
+		// Cover zoom 1.2, denominator 1.2 + 0.4·qy: 1 along the top edge, 1.4 along the bottom.
+		const g = withTransform({ perspectiveV: 0.4 });
+		expectPoint(displayToSourcePixel(0, 0, g), 0, 0);
+		expectPoint(displayToSourcePixel(1, 0, g), 400, 0);
+		expectPoint(displayToSourcePixel(0.5, 1, g), 200, 171.428571);
+		expectPoint(displayToSourcePixel(1, 1, g), 342.857143, 171.428571);
+	});
+
+	it('applies a horizontal keystone: full height at the right, magnified left', () => {
+		// Cover zoom 1.2, denominator 1.2 − 0.4·qx: 1 along the right edge, 1.4 along the left.
+		const g = withTransform({ perspectiveH: -0.4 });
+		expectPoint(displayToSourcePixel(1, 0, g), 400, 0);
+		expectPoint(displayToSourcePixel(1, 1, g), 400, 200);
+		expectPoint(displayToSourcePixel(0, 0.5, g), 57.142857, 100);
+	});
+
+	it('keeps the centre fixed under perspective and rotation', () => {
+		const g = withTransform({ perspectiveH: 0.3, perspectiveV: -0.2, rotation: 7 });
+		expectPoint(displayToSourcePixel(0.5, 0.5, g), 200, 100);
 	});
 });
 

@@ -444,6 +444,78 @@ mod homography_tests {
     }
 }
 
+#[cfg(test)]
+mod transform_tests {
+    use super::*;
+
+    #[test]
+    fn cover_zoom_matches_reference_vectors() {
+        let cases: [(f32, f32, f32, f32, f32); 8] = [
+            (0.0, 1.5, 0.0, 0.0, 1.0),
+            (12.0, 1.5, 0.0, 0.0, 1.290015),
+            (0.0, 1.5, 0.0, 0.4, 1.2),
+            (0.0, 1.5, -0.3, 0.4, 1.35),
+            (90.0, 1.5, 0.0, 0.4, 1.2),
+            (90.0, 1.5, 0.2, 0.0, 1.1),
+            (5.0, 1.5, 0.1, -0.2, 1.204299),
+            (-97.0, 2.0 / 3.0, -0.25, 0.5, 1.550350),
+        ];
+        for (rotation, aspect, ph, pv, expected) in cases {
+            let z = transform_cover_zoom(rotation, aspect, ph, pv);
+            assert!(
+                (z - expected).abs() < 1e-4,
+                "({rotation}, {aspect}, {ph}, {pv}): expected {expected}, got {z}"
+            );
+        }
+    }
+
+    #[test]
+    fn vertical_keystone_keeps_top_edge_and_magnifies_bottom() {
+        const W: usize = 8;
+        const H: usize = 4;
+        // R = column index, G = row index.
+        let mut src = vec![0.0_f32; W * H * 3];
+        for y in 0..H {
+            for x in 0..W {
+                let idx = (y * W + x) * 3;
+                src[idx] = x as f32;
+                src[idx + 1] = y as f32;
+            }
+        }
+        let transform = TransformParams {
+            rotation: 0.0,
+            flip_h: false,
+            flip_v: false,
+            zoom: 1.0,
+            perspective_h: 0.0,
+            perspective_v: 0.4,
+        };
+
+        let (out_w, out_h, dst) =
+            apply_transform_and_crop(&src, W, H, &full_image_crop(), &transform);
+        assert_eq!((out_w, out_h), (W, H));
+
+        let pixel = |x: usize, y: usize| {
+            let idx = (y * out_w + x) * 3;
+            (dst[idx], dst[idx + 1])
+        };
+        let tol = 1e-3;
+
+        // The top edge samples the full source width.
+        let (tl_r, tl_g) = pixel(0, 0);
+        assert!(tl_r.abs() < tol && tl_g.abs() < tol, "top-left: ({tl_r}, {tl_g})");
+        let (tr_r, tr_g) = pixel(W - 1, 0);
+        assert!(
+            (tr_r - (W - 1) as f32).abs() < tol && tr_g.abs() < tol,
+            "top-right: ({tr_r}, {tr_g})"
+        );
+
+        // The bottom edge is magnified, so its corner samples inward of the last column.
+        let (br_r, _) = pixel(W - 1, H - 1);
+        assert!(br_r < (W - 1) as f32 - tol, "bottom-right R: {br_r}");
+    }
+}
+
 /// Compute the output dimensions for a crop operation.
 /// The crop coordinates are normalized (0-1) relative to the SOURCE image dimensions,
 /// even when rotation is applied (because the GPU uses UV-based rotation that doesn't
@@ -518,10 +590,36 @@ fn is_rotation_90_multiple(rotation: f32) -> bool {
     nearest90.rem_euclid(2) == 1
 }
 
-/// Apply transform (rotation, zoom, flips) and crop in a single pass.
+/// Smallest zoom at which every canvas corner, rotated and keystoned into the
+/// source, stays inside it — no clamped pixels at the corners.
+/// Must match `transformCoverZoom` in `src/lib/image/geometry.ts`.
+fn transform_cover_zoom(
+    rotation_deg: f32,
+    src_aspect: f32,
+    perspective_h: f32,
+    perspective_v: f32,
+) -> f32 {
+    let swapped = is_rotation_90_multiple(rotation_deg);
+    let canvas_w = if swapped { 1.0 } else { src_aspect };
+    let canvas_h = if swapped { src_aspect } else { 1.0 };
+    let (sin_a, cos_a) = rotation_deg.to_radians().sin_cos();
+
+    let mut zoom = 1.0_f32;
+    for (qx, qy) in [(-0.5_f32, -0.5_f32), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
+        let px = qx * canvas_w;
+        let py = qy * canvas_h;
+        let sx = (px * cos_a - py * sin_a) / src_aspect;
+        let sy = px * sin_a + py * cos_a;
+        let needed = 2.0 * sx.abs().max(sy.abs()) - (perspective_h * qx + perspective_v * qy);
+        zoom = zoom.max(needed);
+    }
+    zoom
+}
+
+/// Apply transform (rotation, zoom, keystone perspective, flips) and crop in a single pass.
 ///
 /// The GPU pipeline works as follows:
-/// 1. Transform shader rotates/zooms content via UV remapping
+/// 1. Transform shader rotates/zooms/keystones content via UV remapping
 ///    - When rotation is ±90°/±270°, the transform output has swapped dimensions
 ///    - Uses separate source/output aspect ratios for correct mapping
 /// 2. Crop shader samples from the (visually transformed) buffer
@@ -567,13 +665,14 @@ fn apply_transform_and_crop(
     let canvas_w = if is_swapped { 1.0 } else { src_aspect };
     let canvas_h = if is_swapped { src_aspect } else { 1.0 };
 
-    // Cover zoom: smallest zoom at which every canvas corner, rotated into
-    // the source, stays inside it — no clamped pixels at the corners. Must
-    // match `rotationCoverZoom` in geometry.ts. The user's zoom multiplies on top.
-    let (abs_cos, abs_sin) = (cos_a.abs(), sin_a.abs());
-    let cover_zoom = ((canvas_w * abs_cos + canvas_h * abs_sin) / src_aspect)
-        .max(canvas_w * abs_sin + canvas_h * abs_cos)
-        .max(1.0);
+    // Cover zoom keeps every canvas corner inside the source; the user's zoom
+    // multiplies on top.
+    let cover_zoom = transform_cover_zoom(
+        transform.rotation,
+        src_aspect,
+        transform.perspective_h,
+        transform.perspective_v,
+    );
     let user_zoom = if transform.zoom > 0.0 { transform.zoom } else { 1.0 };
     let zoom = user_zoom * cover_zoom;
 
@@ -603,7 +702,7 @@ fn apply_transform_and_crop(
 
             // Replicate the GPU transform shader logic:
             // 1. Center the UV
-            // 2. Apply zoom
+            // 2. Apply zoom and keystone (projective divide)
             // 3. Map onto canvas physical extent (canvas_w, canvas_h)
             // 4. Inverse-rotate
             // 5. Map back to source UV using source physical extent (src_aspect, 1)
@@ -611,8 +710,11 @@ fn apply_transform_and_crop(
             let centered_x = crop_x - 0.5;
             let centered_y = crop_y - 0.5;
 
-            let zoomed_x = centered_x / zoom;
-            let zoomed_y = centered_y / zoom;
+            let den = zoom
+                + transform.perspective_h * centered_x
+                + transform.perspective_v * centered_y;
+            let zoomed_x = centered_x / den;
+            let zoomed_y = centered_y / den;
 
             let px = zoomed_x * canvas_w;
             let py = zoomed_y * canvas_h;

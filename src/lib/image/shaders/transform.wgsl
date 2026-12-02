@@ -1,12 +1,14 @@
 /**
- * Transform pass — applies rotation and zoom to the image by remapping UV coordinates.
+ * Transform pass — applies rotation, zoom and keystone perspective to the image
+ * by remapping UV coordinates.
  *
  * Rotation is a single continuous value (in radians) with aspect ratio correction.
  * The 90° buttons simply add/subtract 90° to this value — no special handling needed.
  *
  * Zoom scales from center — values > 1.0 crop in (e.g., 2.0 = 2x zoom, shows center 50%).
- * The host passes user zoom × rotationCoverZoom (geometry.ts), so fine
- * rotations are zoomed just enough that no clamped corner pixels show.
+ * Keystone makes that scale vary linearly across the output (a projective divide).
+ * The host passes user zoom × transformCoverZoom (geometry.ts), so neither fine
+ * rotation nor keystone ever shows clamped pixels.
  *
  * Flips are handled via CSS on the canvas element, not in this shader.
  */
@@ -26,6 +28,9 @@ struct TransformUniforms {
 	// Aspect ratio of the output texture (width/height)
 	// Differs from sourceAspect when rotation is ±90°/±270° (dimensions swapped)
 	outputAspect : f32,
+	// Keystone slopes (H, V) of the projective denominator over the centred
+	// output uv (positive H magnifies the right side, positive V the bottom)
+	perspective : vec2<f32>,
 }
 
 struct VertIn {
@@ -54,10 +59,10 @@ fn fs_main(in : VertOut) -> @location(0) vec4<f32> {
 	// Center UV around (0,0) for rotation and zoom
 	var uv = in.uv - vec2<f32>(0.5, 0.5);
 	
-	// Apply zoom (scale UVs — larger zoom = smaller UV range = crop in)
-	if (uTransform.zoom != 1.0) {
-		uv = uv / uTransform.zoom;
-	}
+	// Apply zoom and keystone as one projective divide: the denominator is the
+	// zoom plus a term linear in the centred uv. A larger denominator samples
+	// closer to the centre, so that side of the image is magnified.
+	uv = uv / (uTransform.zoom + dot(uTransform.perspective, uv));
 	
 	// Apply rotation while keeping the source's pixel size constant on screen.
 	//
@@ -65,8 +70,8 @@ fn fs_main(in : VertOut) -> @location(0) vec4<f32> {
 	// optionally swapped for ±90°/±270° (the nearest-90° step). The intent:
 	// - 0°/180°: output is sized like source → identity / 180° flip works.
 	// - ±90°/±270°: output is sized as swapped source → rotation is exact.
-	// - Fine rotations (e.g. 5°): output keeps source size; the cover zoom
-	//   folded into uTransform.zoom keeps rotated corners inside the source.
+	// - Fine rotations (e.g. 5°): output keeps source size; the transform
+	//   cover zoom folded into uTransform.zoom keeps corners inside the source.
 	//
 	// We work in a "source-pixel" reference frame where the source occupies
 	// physical extent (srcAspect, 1). Depending on the nearest-90° step, the

@@ -62,7 +62,7 @@ pub struct CropQuad {
     pub bl: Point2D,
 }
 
-/// Transform parameters: rotation, zoom, and flips.
+/// Transform parameters: rotation, zoom, keystone perspective, and flips.
 /// Mirrors `TransformParams` from types.ts.
 #[derive(serde::Deserialize, Debug, Clone, Copy, Default)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +76,12 @@ pub struct TransformParams {
     /// Zoom factor (1.0 = no zoom, 2.0 = 2x zoom / crop in from center).
     #[serde(default = "default_zoom")]
     pub zoom: f32,
+    /// Horizontal keystone (−0.5…0.5, 0 = none). Positive magnifies the right side.
+    #[serde(default)]
+    pub perspective_h: f32,
+    /// Vertical keystone (−0.5…0.5, 0 = none). Positive magnifies the bottom.
+    #[serde(default)]
+    pub perspective_v: f32,
 }
 
 fn default_zoom() -> f32 {

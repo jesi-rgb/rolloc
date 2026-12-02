@@ -26,8 +26,11 @@
 		 * Falls back to `onChange` if not provided.
 		 */
 		onCommit?: (p: TransformParams) => void;
-		/** Called when fine rotation dragging starts/ends. Useful for showing alignment grid. */
-		onFineRotateDrag?: (dragging: boolean) => void;
+		/**
+		 * Called when a fine-rotation or perspective slider drag starts/ends.
+		 * Useful for showing an alignment grid.
+		 */
+		onAlignDrag?: (dragging: boolean) => void;
 		/** Called when user clicks the Auto button to detect horizon lines. */
 		onAutoStraighten?: () => void;
 		/** Whether horizon detection is currently in progress. */
@@ -40,25 +43,19 @@
 		cropAspect?: CropAspect;
 		/** Called when the user picks a crop aspect ratio. */
 		onCropAspectChange?: (aspect: CropAspect) => void;
-		/** Called when the user toggles perspective correction mode. */
-		onTogglePerspective?: () => void;
-		/** When true, perspective correction is active. */
-		perspective?: boolean;
 	}
 
 	let {
 		value,
 		onChange,
 		onCommit,
-		onFineRotateDrag,
+		onAlignDrag,
 		onAutoStraighten,
 		detectingHorizon = false,
 		onToggleCrop,
 		cropActive = false,
 		cropAspect = null,
 		onCropAspectChange,
-		onTogglePerspective,
-		perspective = false,
 	}: Props = $props();
 
 	// ─── Local reactive copies ─────────────────────────────────────────────────
@@ -67,6 +64,8 @@
 	let flipH = $state(untrack(() => value.flipH));
 	let flipV = $state(untrack(() => value.flipV));
 	let zoom = $state(untrack(() => value.zoom ?? 1));
+	let perspectiveH = $state(untrack(() => value.perspectiveH));
+	let perspectiveV = $state(untrack(() => value.perspectiveV));
 
 	// Re-sync when parent swaps to a different frame
 	$effect(() => {
@@ -74,6 +73,8 @@
 		flipH = value.flipH;
 		flipV = value.flipV;
 		zoom = value.zoom ?? 1;
+		perspectiveH = value.perspectiveH;
+		perspectiveV = value.perspectiveV;
 	});
 
 	/** Build the current params object. */
@@ -83,6 +84,8 @@
 			flipH,
 			flipV,
 			zoom,
+			perspectiveH,
+			perspectiveV,
 		};
 	}
 
@@ -125,6 +128,8 @@
 		rotation = d.rotation;
 		flipH = d.flipH;
 		flipV = d.flipV;
+		perspectiveH = d.perspectiveH;
+		perspectiveV = d.perspectiveV;
 		zoom = d.zoom;
 		commit();
 	}
@@ -147,7 +152,9 @@
 		rotation === DEFAULT_TRANSFORM.rotation &&
 			flipH === DEFAULT_TRANSFORM.flipH &&
 			flipV === DEFAULT_TRANSFORM.flipV &&
-			zoom === DEFAULT_TRANSFORM.zoom,
+			zoom === DEFAULT_TRANSFORM.zoom &&
+			perspectiveH === DEFAULT_TRANSFORM.perspectiveH &&
+			perspectiveV === DEFAULT_TRANSFORM.perspectiveV,
 	);
 
 	/**
@@ -176,6 +183,18 @@
 	 */
 	function onZoomChange(z: number): void {
 		zoom = z;
+		emit();
+	}
+
+	/** Handle vertical keystone slider change (positive magnifies the bottom). */
+	function onPerspectiveVChange(v: number): void {
+		perspectiveV = v;
+		emit();
+	}
+
+	/** Handle horizontal keystone slider change (positive magnifies the right). */
+	function onPerspectiveHChange(v: number): void {
+		perspectiveH = v;
 		emit();
 	}
 
@@ -224,7 +243,8 @@
 
 <!--
 	TransformControls
-	Rotation (90° buttons + fine slider), flip, and zoom controls.
+	Crop toggle + aspect ratio, rotation (90° buttons + fine slider),
+	perspective (vertical / horizontal keystone sliders), flip, and zoom controls.
 -->
 
 <div class="flex flex-col gap-base">
@@ -258,20 +278,8 @@
 		</ToggleButton>
 	{/if}
 
-	<!-- ── Perspective toggle (only in crop mode) ───────────────────────────── -->
-	{#if cropActive && onTogglePerspective}
-		<ToggleButton
-			active={perspective}
-			onclick={onTogglePerspective}
-			title="Toggle perspective correction mode"
-			block
-		>
-			{perspective ? "Exit Perspective" : "Perspective"}
-		</ToggleButton>
-	{/if}
-
-	<!-- ── Crop aspect ratio (only in crop mode, disabled in perspective mode) ─ -->
-	{#if cropActive && !perspective}
+	<!-- ── Crop aspect ratio (only in crop mode) ─────────────────────────────── -->
+	{#if cropActive}
 		<div
 			class="flex flex-col gap-xs"
 			transition:slide={{ duration: 200, easing: cubicOut }}
@@ -380,11 +388,49 @@
 		defaultValue={0}
 		onchange={onFineChange}
 		oncommit={commit}
-		ondragstart={() => onFineRotateDrag?.(true)}
-		ondragend={() => onFineRotateDrag?.(false)}
+		ondragstart={() => onAlignDrag?.(true)}
+		ondragend={() => onAlignDrag?.(false)}
 		signed
 		hideHeader
+		fat
 	/>
+	</div>
+
+	<!-- ── Perspective (keystone) sliders, side by side ─────────────────────── -->
+	<div class="flex flex-col gap-xs">
+		<span class="text-xs text-content-subtle">Perspective</span>
+		<div class="grid grid-cols-2 gap-sm">
+		<LabeledRange
+			id="transform-perspective-v"
+			label="Vertical"
+			min={-0.5}
+			max={0.5}
+			step={0.01}
+			value={perspectiveV}
+			defaultValue={0}
+			onchange={onPerspectiveVChange}
+			oncommit={commit}
+			ondragstart={() => onAlignDrag?.(true)}
+			ondragend={() => onAlignDrag?.(false)}
+			signed
+			fat
+		/>
+		<LabeledRange
+			id="transform-perspective-h"
+			label="Horizontal"
+			min={-0.5}
+			max={0.5}
+			step={0.01}
+			value={perspectiveH}
+			defaultValue={0}
+			onchange={onPerspectiveHChange}
+			oncommit={commit}
+			ondragstart={() => onAlignDrag?.(true)}
+			ondragend={() => onAlignDrag?.(false)}
+			signed
+			fat
+		/>
+		</div>
 	</div>
 
 	<!-- ── Flip buttons ─────────────────────────────────────────────────────── -->
@@ -424,6 +470,7 @@
 		defaultValue={1}
 		onchange={onZoomChange}
 		oncommit={commit}
+		fat
 	/>
 
 </div>

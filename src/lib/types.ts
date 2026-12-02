@@ -50,7 +50,7 @@ export const DEFAULT_CROP_QUAD: CropQuad = {
 // ─── Transform parameters ─────────────────────────────────────────────────────
 
 /**
- * Transform parameters for rotation and flipping.
+ * Transform parameters for rotation, flipping, zoom and keystone perspective.
  * Applied in the GPU pipeline before crop.
  *
  * Rotation is handled entirely by `rotation` (degrees, any value).
@@ -67,10 +67,26 @@ export interface TransformParams {
 	flipV: boolean;
 	/**
 	 * Zoom factor (1.0 = no zoom, 2.0 = 2x zoom), on top of the automatic
-	 * zoom that keeps a rotated image covering the frame (`rotationCoverZoom`).
+	 * zoom that keeps a rotated or keystoned image covering the frame
+	 * (`transformCoverZoom`).
 	 * Zooms from center, effectively cropping in. Range: 1.0 to 3.0.
 	 */
 	zoom: number;
+	/**
+	 * Horizontal keystone. Range: -0.5 to 0.5, 0 = none. Positive magnifies
+	 * the right side. Applied on the screen axes after rotation (pre-flip
+	 * canvas space, like `rotation`), inside the transform pass; the automatic
+	 * zoom (`transformCoverZoom`) keeps the frame covered.
+	 */
+	perspectiveH: number;
+	/**
+	 * Vertical keystone. Range: -0.5 to 0.5, 0 = none. Positive magnifies the
+	 * bottom; negative widens the top (corrects verticals converging upward).
+	 * Applied on the screen axes after rotation (pre-flip canvas space, like
+	 * `rotation`), inside the transform pass; the automatic zoom
+	 * (`transformCoverZoom`) keeps the frame covered.
+	 */
+	perspectiveV: number;
 }
 
 export const DEFAULT_TRANSFORM: TransformParams = {
@@ -78,6 +94,8 @@ export const DEFAULT_TRANSFORM: TransformParams = {
 	flipH: false,
 	flipV: false,
 	zoom: 1,
+	perspectiveH: 0,
+	perspectiveV: 0,
 };
 
 // ─── Color / Curve primitives ─────────────────────────────────────────────────
@@ -679,8 +697,12 @@ export function resolveEdit(roll: Roll, frame: Frame): EffectiveEdit {
 		rollBaseline: appliedBaseline(roll, frame),
 		// Crop quad is frame-only (no roll-level default).
 		cropQuad: (f as { cropQuad?: CropQuad | null }).cropQuad ?? null,
-		// Transform is frame-only (no roll-level default).
-		transform: (f as { transform?: TransformParams | null }).transform ?? DEFAULT_TRANSFORM,
+		// Transform is frame-only (no roll-level default). Spread over
+		// DEFAULT_TRANSFORM so records missing newer fields get defaults.
+		transform: {
+			...DEFAULT_TRANSFORM,
+			...(f as { transform?: TransformParams | null }).transform,
+		},
 	};
 }
 

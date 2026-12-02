@@ -50,7 +50,7 @@ import transformWGSL from './shaders/transform.wgsl?raw';
 import borderWGSL from './shaders/border.wgsl?raw';
 import outputHistogramWGSL from './shaders/output_histogram.wgsl?raw';
 import { buildCurveLUTs } from './curves';
-import { rotationCoverZoom } from './geometry';
+import { transformCoverZoom } from './geometry';
 import { analyzeNegative } from './negative/analysis';
 import type { AnalysisResult, ChannelHistograms } from './negative/analysis';
 import type { LinearSource } from './negative/grid';
@@ -577,12 +577,18 @@ function glowSampleRadiusForImage(width: number, height: number): number {
 }
 
 /**
- * Check if the GPU transform (rotation, zoom) is effectively a no-op.
+ * Check if the GPU transform (rotation, zoom, keystone perspective) is
+ * effectively a no-op. The pass must run whenever keystone is set.
  * Note: Flips are not considered here since they're handled via CSS.
  */
 function isIdentityTransform(t: TransformParams): boolean {
 	const zoom = t.zoom ?? 1;
-	return Math.abs(t.rotation) < 0.001 && Math.abs(zoom - 1) < 0.001;
+	return (
+		Math.abs(t.rotation) < 0.001 &&
+		Math.abs(zoom - 1) < 0.001 &&
+		Math.abs(t.perspectiveH) < 0.0001 &&
+		Math.abs(t.perspectiveV) < 0.0001
+	);
 }
 
 // ─── Border (matting) helpers ──────────────────────────────────────────────────
@@ -630,19 +636,22 @@ function makeCropUniforms(device: GPUDevice, quad: CropQuad): GPUBuffer {
 /**
  * Build the transform pass uniform buffer.
  *
- * TransformUniforms layout (total 16 bytes):
- *   rotation     : f32   @ 0   (radians)
- *   sourceAspect : f32   @ 4   (width/height of source texture)
- *   zoom         : f32   @ 8   (user zoom × rotation cover zoom; 1.0 = none)
- *   outputAspect : f32   @ 12  (width/height of output texture)
+ * TransformUniforms layout (total 24 bytes):
+ *   rotation     : f32        @ 0   (radians)
+ *   sourceAspect : f32        @ 4   (width/height of source texture)
+ *   zoom         : f32        @ 8   (user zoom × transform cover zoom; 1.0 = none)
+ *   outputAspect : f32        @ 12  (width/height of output texture)
+ *   perspective  : vec2<f32>  @ 16  (keystone H, V)
  */
 function makeTransformUniforms(device: GPUDevice, t: TransformParams, sourceAspect: number, outputAspect: number): GPUBuffer {
 	const data = new Float32Array([
 		(t.rotation * Math.PI) / 180, // Convert degrees to radians
 		sourceAspect,                  // Source texture aspect ratio
-		// User zoom on top of the zoom that keeps rotated corners filled.
-		(t.zoom ?? 1) * rotationCoverZoom(t.rotation, sourceAspect),
+		// User zoom on top of the zoom that keeps the rotated/keystoned frame filled.
+		(t.zoom ?? 1) * transformCoverZoom(t.rotation, sourceAspect, t.perspectiveH, t.perspectiveV),
 		outputAspect,                  // Output texture aspect ratio
+		t.perspectiveH,                // Keystone slopes (H, V)
+		t.perspectiveV,
 	]);
 	return makeUniformBuffer(device, data);
 }
@@ -814,10 +823,11 @@ export async function createPipeline(canvas: HTMLCanvasElement): Promise<GpuPipe
 	 */
 	const cropPipeline = makeRenderPipeline(cropModule, 'rgba16float');
 
-	// ── Transform pipeline (rotation + flip) ──────────────────────────────────
+	// ── Transform pipeline (rotation + zoom + perspective) ────────────────────
 
 	/**
-	 * Transform pipeline applies rotation (UV-based, any angle).
+	 * Transform pipeline applies rotation (any angle), zoom and keystone
+	 * perspective, all UV-based.
 	 * Flips are handled via CSS on the canvas element.
 	 */
 	const transformModule = device.createShaderModule({ code: transformWGSL });
@@ -1429,7 +1439,7 @@ export async function createPipeline(canvas: HTMLCanvasElement): Promise<GpuPipe
 
 		drawFullscreenTriangle(encoder, toneCurvePipeline, toneCurveBG, toneCurveTarget.createView());
 
-		// ── Optional transform pass (rotation) ───────────────────────────────
+		// ── Optional transform pass (rotation, zoom, perspective) ────────────
 		// When rotation is ±90°/±270°, the output dimensions are swapped.
 		if (hasTransform) {
 			const sourceAspect = w / h;

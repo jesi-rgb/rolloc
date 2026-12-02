@@ -30,33 +30,23 @@
 		canvas: HTMLCanvasElement;
 		/** Called during drag with updated quad. */
 		onChange?: (quad: CropQuad) => void;
-		/** When true, show more grid lines (10+) for horizon alignment during fine rotation. */
-		fineRotating?: boolean;
+		/** When true, show a denser grid for aligning horizons and verticals. */
+		denseGrid?: boolean;
 		/**
 		 * Locks the crop to a fixed aspect ratio.
 		 * `null` = free-form, `'original'` = source image ratio, or a numeric
 		 * display width/height ratio. When set, dragging any corner keeps the
 		 * ratio, and selecting a new ratio re-fits the current crop.
-		 * Ignored when `perspective` is true.
 		 */
 		aspectRatio?: CropAspect;
-		/**
-		 * When true, the four corners can be dragged independently to perform
-		 * perspective (keystone) correction. Aspect-ratio locking is disabled.
-		 */
-		perspective?: boolean;
-		/** Called when the user toggles perspective mode from within the overlay. */
-		onTogglePerspective?: () => void;
 	}
 
 	let {
 		value,
 		canvas,
 		onChange,
-		fineRotating = false,
+		denseGrid = false,
 		aspectRatio = null,
-		perspective = false,
-		onTogglePerspective,
 	}: Props = $props();
 
 	// ─── Reactively track canvas size and position ────────────────────────────
@@ -216,24 +206,13 @@
 
 	// Re-fit only when the *selected ratio* changes (not on canvas resize).
 	let prevAspect: CropAspect = untrack(() => aspectRatio);
-	let prevPerspective = untrack(() => perspective);
 	$effect(() => {
 		const a = aspectRatio;
 		const k = aspectK;
-		const p = perspective;
 		untrack(() => {
-			if (p !== prevPerspective) {
-				prevPerspective = p;
-				if (p) {
-					// Resetting from a constrained aspect rect to the current rect as a
-					// quad keeps the visual framing identical. Subsequent corner drags
-					// then diverge freely.
-					onChange?.(rectToQuad(quadToRect(value)));
-				}
-			}
 			if (a === prevAspect) return;
 			prevAspect = a;
-			if (!perspective && a != null && k != null) fitRectToAspect(k);
+			if (a != null && k != null) fitRectToAspect(k);
 		});
 	});
 
@@ -320,17 +299,6 @@
 		const svgPt = pt.matrixTransform(ctm.inverse());
 
 		const pos = toNormalized(svgPt.x, svgPt.y);
-
-		if (perspective) {
-			// Free-corner perspective: drag the selected corner and clamp just this
-			// point to [0, 1]. Other corners remain fixed, so converging lines can
-			// be aligned precisely.
-			const newQuad = { ...value };
-			const clamped = { x: Math.max(0, Math.min(1, pos.x)), y: Math.max(0, Math.min(1, pos.y)) };
-			newQuad[dragging] = clamped;
-			onChange?.(newQuad);
-			return;
-		}
 
 		// Aspect-locked drag: keep the opposite corner fixed and resize while
 		// preserving the ratio. Falls through to free-form drag when unlocked.
@@ -486,9 +454,9 @@
 	const gridLines = $derived.by(() => {
 		const lines: GridLine[] = [];
 
-		// Use denser grid (10 divisions) during fine rotation for horizon alignment,
+		// Use a denser grid (10 divisions) while aligning horizons and verticals,
 		// otherwise standard rule-of-thirds (3 divisions = 2 lines).
-		const divisions = fineRotating ? 10 : 3;
+		const divisions = denseGrid ? 10 : 3;
 
 		// Horizontal lines
 		for (let i = 1; i < divisions; i++) {
@@ -651,29 +619,14 @@
 		{/each}
 	</svg>
 
-	<!-- Reset button (positioned relative to canvas) -->
+	<!-- Reset button: right edge pinned 8px inside the canvas's top-right corner -->
 	<button
 		onclick={resetCrop}
-		style="left: {canvasOffsetLeft +
-			canvasWidth -
-			80}px; top: {canvasOffsetTop + 8}px;"
-		class="absolute px-2 py-1 text-xs bg-base/80 border border-base-subtle
-		       text-content-muted hover:text-content hover:bg-base rounded transition"
+		style="left: {canvasOffsetLeft + canvasWidth - 8}px; top: {canvasOffsetTop + 8}px;"
+		class="absolute -translate-x-full whitespace-nowrap px-2 py-1 text-xs bg-base/80
+		       border border-base-subtle text-content-muted hover:text-content hover:bg-base
+		       rounded transition"
 	>
 		Reset Crop
 	</button>
-
-	<!-- Perspective toggle (positioned left of Reset Crop) -->
-	{#if onTogglePerspective}
-		<button
-			onclick={onTogglePerspective}
-			style="left: {canvasOffsetLeft +
-				canvasWidth -
-				185}px; top: {canvasOffsetTop + 8}px;"
-			class="absolute px-2 py-1 text-xs bg-base/80 border border-base-subtle
-			       text-content-muted hover:text-content hover:bg-base rounded transition"
-		>
-			{perspective ? 'Rect Crop' : 'Perspective'}
-		</button>
-	{/if}
 {/if}
