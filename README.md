@@ -3,6 +3,9 @@
 A local-first desktop app for managing and inverting film negative scans.
 Built with Tauri + SvelteKit. All data stays on your machine — no backend, no login, no cloud.
 
+<img width="1514" height="951" alt="image" src="https://github.com/user-attachments/assets/439ebde5-c85b-4427-9f3d-02acf82a5e78" />
+
+
 ## What it does
 
 - Point the app at a directory of scans; it builds a **Roll** with auto-generated thumbnails (via a native Rust/Tauri worker pool)
