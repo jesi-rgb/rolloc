@@ -280,9 +280,15 @@
 	// ─── Sidebar actions ──────────────────────────────────────────────────────
 
 	function onRollCreated(created: Roll): void {
-		rolls = [created, ...rolls].sort((a, b) => b.createdAt - a.createdAt);
+		// A restore reuses the sidecar's roll id, so the roll may already be listed
+		// — and on screen, where no navigation would reload its reconciled frames.
+		const onScreen = rollId === created.id;
+		rolls = [created, ...rolls.filter((r) => r.id !== created.id)].sort(
+			(a, b) => b.createdAt - a.createdAt,
+		);
 		showNewRoll = false;
-		void goto(rollHref(created.id));
+		if (onScreen) void loadRoll(created.id);
+		else void goto(rollHref(created.id));
 	}
 
 	async function confirmDeleteRoll(target: Roll): Promise<void> {
