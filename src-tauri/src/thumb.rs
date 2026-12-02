@@ -140,6 +140,30 @@ pub fn apply_default_render(img: &mut image::RgbImage, film_type: FilmType) {
     }
 }
 
+/// The `film_type` argument of the thumbnail commands (`generate_thumb`,
+/// `raw_thumb`). Anything but a film type — "none", empty — is a picture that
+/// is not film (digital photos / libraries) and gets no film render.
+pub fn parse_thumb_film_type(film_type: &str) -> Option<FilmType> {
+    match film_type {
+        "C41" => Some(FilmType::C41),
+        "BW" => Some(FilmType::Bw),
+        "E6" => Some(FilmType::E6),
+        _ => None,
+    }
+}
+
+/// `apply_default_render` on a decoded image; `None` returns it untouched.
+pub fn render_film(img: DynamicImage, film: Option<FilmType>) -> DynamicImage {
+    match film {
+        Some(film) => {
+            let mut rgb = img.into_rgb8();
+            apply_default_render(&mut rgb, film);
+            DynamicImage::from(rgb)
+        }
+        None => img,
+    }
+}
+
 /// Build a 256-entry sRGB→linear LUT keyed on the 8-bit sample value.
 ///
 /// Exact IEC 61966-2-1 EOTF — matches `srgb_to_linear` in `export.rs` and
@@ -183,21 +207,7 @@ fn inner_generate(path: String, max_px: u32, quality: u8, film_type: &str) -> Re
     };
 
     // ── Film processing based on type ─────────────────────────────────────────
-    let film = match film_type {
-        "C41" => Some(FilmType::C41),
-        "BW" => Some(FilmType::Bw),
-        "E6" => Some(FilmType::E6),
-        // "none" or empty — no processing (digital photos / libraries)
-        _ => None,
-    };
-    let rgb = match film {
-        Some(film) => {
-            let mut rgb = thumb.to_rgb8();
-            apply_default_render(&mut rgb, film);
-            DynamicImage::from(rgb)
-        }
-        None => thumb,
-    };
+    let rgb = render_film(thumb, parse_thumb_film_type(film_type));
 
     // ── JPEG encode ───────────────────────────────────────────────────────────
     let mut buf = Cursor::new(Vec::with_capacity(32 * 1024));

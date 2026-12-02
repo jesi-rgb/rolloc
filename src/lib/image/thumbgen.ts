@@ -75,13 +75,19 @@ async function generateThumbNative(
 /**
  * Call the native Rust `raw_thumb` command for RAW files.
  * Returns a Blob containing the JPEG bytes from the embedded preview
- * (or a demosaiced fallback if no embedded preview exists).
+ * (or a demosaiced fallback if no embedded preview exists), rendered as
+ * `filmType` — see `generateThumbNative`.
  */
-async function generateRawThumbNative(absolutePath: string, maxPx: number): Promise<Blob> {
+async function generateRawThumbNative(
+	absolutePath: string,
+	maxPx: number,
+	filmType?: FilmType | null,
+): Promise<Blob> {
 	const buf = await invoke<ArrayBuffer>('raw_thumb', {
 		path: absolutePath,
 		maxPx,
 		quality: Math.round(JPEG_QUALITY * 100),
+		filmType: filmType ?? '',
 	});
 	return new Blob([buf], { type: 'image/jpeg' });
 }
@@ -332,7 +338,7 @@ export async function ensureThumb(
 	if ('absolutePath' in source && isTauri()) {
 		// Route RAW files through the dedicated raw_thumb command.
 		if (isRawExtension(source.absolutePath)) {
-			blob = await generateRawThumbNative(source.absolutePath, THUMB_SIZE);
+			blob = await generateRawThumbNative(source.absolutePath, THUMB_SIZE, filmType);
 		} else {
 			blob = await generateThumbNative(source.absolutePath, THUMB_SIZE, filmType);
 		}
@@ -371,7 +377,7 @@ export async function ensurePreview(
 	if ('absolutePath' in source && isTauri()) {
 		// Route RAW files through the dedicated raw_thumb command.
 		if (isRawExtension(source.absolutePath)) {
-			blob = await generateRawThumbNative(source.absolutePath, PREVIEW_SIZE);
+			blob = await generateRawThumbNative(source.absolutePath, PREVIEW_SIZE, filmType);
 		} else {
 			blob = await generateThumbNative(source.absolutePath, PREVIEW_SIZE, filmType);
 		}

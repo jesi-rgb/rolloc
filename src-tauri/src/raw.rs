@@ -11,8 +11,9 @@
 //!      sensor data and JPEG-encode the result.
 //! Returns raw JPEG bytes (same contract as `generate_thumb` in thumb.rs).
 //!
-//! Both paths apply quick film-negative inversion (log percentile stretch +
-//! sigmoid curve) to give a recognizable inverted preview.
+//! Both paths then render the result as the frame's film type, like
+//! `generate_thumb`: a negative is inverted, a slide or a library photo is
+//! shown as shot.
 //!
 //! ## `raw_decode`
 //! Full-quality decode for the editor pipeline.
@@ -52,7 +53,7 @@ use serde::Serialize;
 use tauri::ipc::Response;
 
 use crate::negative::types::FilmType;
-use crate::thumb::apply_default_render;
+use crate::thumb::{apply_default_render, parse_thumb_film_type, render_film};
 
 // ─── EXIF orientation ────────────────────────────────────────────────────────
 
@@ -262,20 +263,45 @@ fn raw_to_float(raw: &RawImage) -> Result<Vec<f32>, String> {
 
 // ─── Commands ─────────────────────────────────────────────────────────────────
 
+/// Apply the as-shot white balance to a gamma-2.2 encoded image of unbalanced
+/// sensor data. Gains are normalised to G = 1; a missing coefficient is 1.
+fn apply_as_shot_wb(img: &mut image::RgbImage, wb: [f32; 4]) {
+    let g = if wb[1].is_finite() && wb[1] > 0.001 { wb[1] } else { 1.0 };
+    // The coefficients are linear gains; the samples are gamma encoded.
+    let gain = |c: f32| {
+        if c.is_finite() && c > 0.001 {
+            (c / g).powf(1.0 / 2.2)
+        } else {
+            1.0
+        }
+    };
+    let (r, b) = (gain(wb[0]), gain(wb[2]));
+    for p in img.pixels_mut() {
+        p.0[0] = (p.0[0] as f32 * r).round() as u8;
+        p.0[2] = (p.0[2] as f32 * b).round() as u8;
+    }
+}
+
 /// Fast thumbnail / preview for a RAW file.
 ///
+/// - `film_type` — as in `generate_thumb`: "C41" / "BW" invert a negative,
+///                 "E6" renders a slide, anything else is a photo shown as shot.
+///
 /// Returns raw JPEG bytes — same binary contract as `generate_thumb`.
-/// Inverts as a colour negative for a recognizable preview.
 #[tauri::command]
-pub async fn raw_thumb(path: String, max_px: u32, quality: u8) -> Result<Response, String> {
+pub async fn raw_thumb(
+    path: String,
+    max_px: u32,
+    quality: u8,
+    film_type: String,
+) -> Result<Response, String> {
     let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let film = parse_thumb_film_type(&film_type);
+
         // ── 1. Try embedded JPEG preview ────────────────────────────────────
         if let Some(preview_img) = extract_embedded_preview(&path) {
             let resized = resize_to(preview_img, max_px);
-            // Invert the embedded preview
-            let mut rgb = resized.to_rgb8();
-            apply_default_render(&mut rgb, FilmType::C41);
-            return encode_jpeg(DynamicImage::from(rgb), quality);
+            return encode_jpeg(render_film(resized, film), quality);
         }
 
         // ── 2. Fall back: decode RAW and do a fast superpixel demosaic ──────
@@ -299,10 +325,16 @@ pub async fn raw_thumb(path: String, max_px: u32, quality: u8) -> Result<Respons
         } else {
             demosaic_superpixel(&raw)?
         };
-        let resized = resize_to(rgb, max_px);
-        // Invert the demosaiced result
-        let mut rgb_out = resized.to_rgb8();
-        apply_default_render(&mut rgb_out, FilmType::C41);
+        let mut rgb_out = resize_to(rgb, max_px).into_rgb8();
+        match film {
+            // The print normalizes each channel on its own: a negative needs no balance.
+            Some(FilmType::C41 | FilmType::Bw) => {}
+            // A positive is shown as shot, and sensor data is unbalanced until then.
+            Some(FilmType::E6) | None => apply_as_shot_wb(&mut rgb_out, raw.wb_coeffs),
+        }
+        if let Some(film) = film {
+            apply_default_render(&mut rgb_out, film);
+        }
         encode_jpeg(DynamicImage::from(rgb_out), quality)
     })
     .await
