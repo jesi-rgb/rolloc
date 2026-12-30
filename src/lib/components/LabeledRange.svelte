@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onDestroy } from "svelte";
+
 	interface Props {
 		id: string;
 		label?: string;
@@ -138,6 +140,14 @@
 		oncommit?.(v);
 		ondragend?.();
 	}
+
+	// Unmounting mid-drag (e.g. a shortcut leaves crop mode) means no pointer-up
+	// will arrive: finish the drag here so the value is saved.
+	onDestroy(() => {
+		if (!dragging) return;
+		oncommit?.(value);
+		ondragend?.();
+	});
 
 	function onDblClick(): void {
 		if (defaultValue === undefined) return;

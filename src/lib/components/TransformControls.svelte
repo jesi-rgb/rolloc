@@ -4,13 +4,13 @@
 	import { untrack } from "svelte";
 	import { slide } from "svelte/transition";
 	import { cubicOut } from "svelte/easing";
+	import CropAspectControls from "./CropAspectControls.svelte";
 	import LabeledRange from "./LabeledRange.svelte";
 	import ToggleButton from "./ToggleButton.svelte";
 	import {
 		ArrowCounterClockwiseIcon,
 		ArrowClockwiseIcon,
 		SpinnerIcon,
-		ArrowsClockwiseIcon,
 		CropIcon,
 		FlipHorizontalIcon,
 		FlipVerticalIcon,
@@ -37,10 +37,12 @@
 		detectingHorizon?: boolean;
 		/** Called when the user clicks the Crop button to toggle crop mode. */
 		onToggleCrop?: () => void;
-		/** When true, the crop aspect-ratio selector is shown (crop mode active). */
+		/** When true (crop mode active), the aspect-ratio and perspective controls are shown. */
 		cropActive?: boolean;
 		/** Currently selected crop aspect ratio (drives the active button state). */
 		cropAspect?: CropAspect;
+		/** True when the displayed (rotated) image is portrait; new crop ratios follow it. */
+		imagePortrait?: boolean;
 		/** Called when the user picks a crop aspect ratio. */
 		onCropAspectChange?: (aspect: CropAspect) => void;
 	}
@@ -55,6 +57,7 @@
 		onToggleCrop,
 		cropActive = false,
 		cropAspect = null,
+		imagePortrait = false,
 		onCropAspectChange,
 	}: Props = $props();
 
@@ -197,54 +200,17 @@
 		perspectiveH = v;
 		emit();
 	}
-
-	// ─── Crop aspect ratio ─────────────────────────────────────────────────────
-	//
-	// Ratios are stored in landscape form (width/height ≥ 1). The portrait toggle
-	// emits the reciprocal. `cropAspect` (from the parent) is the source of truth.
-
-	interface RatioOption {
-		label: string;
-		value: number;
-	}
-
-	const RATIOS: RatioOption[] = [
-		{ label: "1:1", value: 1 },
-		{ label: "3:2", value: 3 / 2 },
-		{ label: "4:3", value: 4 / 3 },
-		{ label: "16:9", value: 16 / 9 },
-		{ label: "5:4", value: 5 / 4 },
-	];
-
-	/** True when the active ratio is portrait-oriented (reciprocal < 1). */
-	const portrait = $derived(typeof cropAspect === "number" && cropAspect < 1);
-
-	function approxEq(a: number, b: number): boolean {
-		return Math.abs(a - b) < 1e-4;
-	}
-
-	/** Whether a given landscape ratio is the currently selected one. */
-	function ratioActive(v: number): boolean {
-		if (typeof cropAspect !== "number") return false;
-		return approxEq(cropAspect, v) || approxEq(cropAspect, 1 / v);
-	}
-
-	function selectRatio(v: number): void {
-		const out = portrait && v !== 1 ? 1 / v : v;
-		onCropAspectChange?.(out);
-	}
-
-	function togglePortrait(): void {
-		if (typeof cropAspect !== "number") return;
-		onCropAspectChange?.(1 / cropAspect);
-	}
-
 </script>
 
 <!--
 	TransformControls
 	Crop toggle + aspect ratio, rotation (90° buttons + fine slider),
-	perspective (vertical / horizontal keystone sliders), flip, and zoom controls.
+	perspective (vertical / horizontal keystone sliders, crop mode only), flip,
+	and zoom controls.
+
+	The crop-only blocks sit in gapless wrappers and carry their spacing as
+	padding: `slide` animates padding, but a flex gap would vanish in one jump
+	when the block unmounts.
 -->
 
 <div class="flex flex-col gap-base">
@@ -265,6 +231,7 @@
 		{/if}
 	</div>
 
+	<div class="flex flex-col">
 	<!-- ── Crop toggle button ────────────────────────────────────────────────── -->
 	{#if onToggleCrop}
 		<ToggleButton
@@ -281,55 +248,19 @@
 	<!-- ── Crop aspect ratio (only in crop mode) ─────────────────────────────── -->
 	{#if cropActive}
 		<div
-			class="flex flex-col gap-xs"
+			class="flex flex-col gap-xs pt-base"
 			transition:slide={{ duration: 200, easing: cubicOut }}
 		>
-			<div class="flex items-center justify-between">
-				<span class="text-xs text-content-subtle">Aspect ratio</span>
-				<button
-					onclick={togglePortrait}
-					disabled={typeof cropAspect !== "number" || cropAspect === 1}
-					title="Swap orientation (portrait / landscape)"
-					aria-label="Swap orientation"
-					class="flex items-center gap-xs text-xs transition
-					       text-content-subtle hover:text-content
-					       disabled:opacity-30 disabled:cursor-not-allowed"
-				>
-					<ArrowsClockwiseIcon size={12} />
-					{portrait ? "Portrait" : "Landscape"}
-				</button>
-			</div>
-			<div class="grid grid-cols-4 gap-xs">
-				<ToggleButton
-					active={cropAspect == null}
-					onclick={() => onCropAspectChange?.(null)}
-					title="Free-form crop"
-					block
-				>
-					Free
-				</ToggleButton>
-				<ToggleButton
-					active={cropAspect === "original"}
-					onclick={() => onCropAspectChange?.("original")}
-					title="Lock to the image's native aspect ratio"
-					block
-				>
-					Orig
-				</ToggleButton>
-				{#each RATIOS as ratio (ratio.label)}
-					<ToggleButton
-						active={ratioActive(ratio.value)}
-						onclick={() => selectRatio(ratio.value)}
-						title="Lock to {ratio.label}"
-						block
-					>
-						{ratio.label}
-					</ToggleButton>
-				{/each}
-			</div>
+			<CropAspectControls
+				value={cropAspect}
+				{imagePortrait}
+				onChange={onCropAspectChange}
+			/>
 		</div>
 	{/if}
+	</div>
 
+	<div class="flex flex-col">
 	<!-- ── Rotation group (buttons + fine slider) ───────────────────────────── -->
 	<div class="flex flex-col gap-xs">
 		<!-- 90° rotation + auto buttons -->
@@ -396,8 +327,12 @@
 	/>
 	</div>
 
-	<!-- ── Perspective (keystone) sliders, side by side ─────────────────────── -->
-	<div class="flex flex-col gap-xs">
+	<!-- ── Perspective (keystone) sliders, side by side (only in crop mode) ─── -->
+	{#if cropActive}
+	<div
+		class="flex flex-col gap-xs pt-base"
+		transition:slide={{ duration: 200, easing: cubicOut }}
+	>
 		<span class="text-xs text-content-subtle">Perspective</span>
 		<div class="grid grid-cols-2 gap-sm">
 		<LabeledRange
@@ -431,6 +366,8 @@
 			fat
 		/>
 		</div>
+	</div>
+	{/if}
 	</div>
 
 	<!-- ── Flip buttons ─────────────────────────────────────────────────────── -->

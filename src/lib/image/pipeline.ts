@@ -661,7 +661,7 @@ function makeTransformUniforms(device: GPUDevice, t: TransformParams, sourceAspe
  * This is true when the nearest 90° step is an odd multiple (90° or 270°).
  * Fine rotation adjustments (±45°) don't change the swap state.
  */
-function isRotation90Multiple(rotation: number): boolean {
+export function isRotation90Multiple(rotation: number): boolean {
 	const nearest90 = Math.round(rotation / 90);
 	// Odd multiples of 90° (1, 3, 5, -1, -3, ...) swap dimensions
 	return ((nearest90 % 2) + 2) % 2 === 1;

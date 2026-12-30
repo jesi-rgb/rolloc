@@ -35,6 +35,7 @@
   import { ensurePreview } from "$lib/image/thumbgen";
   import {
     createPipeline,
+    isRotation90Multiple,
     parseRawDecodeBuffer,
     parseDecodeImageRgbBuffer,
     PREVIEW_MAX_PX,
@@ -1491,6 +1492,13 @@
     return resolveEdit(roll, frame).transform;
   });
 
+  /** Whether the uncropped image, as displayed after 90° rotation, is portrait. */
+  const imagePortrait = $derived(
+    isRotation90Multiple(effectiveTransform.rotation)
+      ? originalWidth > originalHeight
+      : originalHeight > originalWidth,
+  );
+
   const frameLabel = $derived(frame ? `Frame ${frame.index}` : "Frame");
 </script>
 
@@ -1751,6 +1759,7 @@
             onToggleCrop={toggleCropMode}
             cropActive={cropModeActive}
             {cropAspect}
+            {imagePortrait}
             onCropAspectChange={(a) => (cropAspect = a)}
           />
         </SidebarSection>
