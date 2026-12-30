@@ -288,7 +288,7 @@
 					</ToggleButton>
 				{/if}
 			</div>
-			<div class="flex gap-md items-start mb-sm">
+			<div class="mb-sm">
 				<!-- Temperature / tint pad drives the yellow and magenta timing. -->
 				<WhiteBalancePad
 					temperature={cmyYellow}

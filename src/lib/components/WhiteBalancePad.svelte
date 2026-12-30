@@ -14,8 +14,8 @@
 		onChange: (temperature: number, tint: number) => void;
 		/** Fired on drag end — persist + history. */
 		onCommit: (temperature: number, tint: number) => void;
-		/** Pad size in pixels. */
-		size?: number;
+		/** Pad height in pixels. The width fills the container. */
+		height?: number;
 	}
 
 	let {
@@ -23,7 +23,7 @@
 		tint,
 		onChange,
 		onCommit,
-		size = 140,
+		height = 140,
 	}: Props = $props();
 
 	let pad = $state<HTMLDivElement | null>(null);
@@ -95,7 +95,7 @@
 	}
 </script>
 
-<div class="flex flex-col gap-xs">
+<div class="flex flex-col gap-xs w-full">
 	<div
 		bind:this={pad}
 		role="slider"
@@ -105,10 +105,9 @@
 		aria-valuemin={-100}
 		aria-valuemax={100}
 		aria-valuenow={Math.round(temperature * 100)}
-		class="relative rounded border border-base-subtle cursor-crosshair
+		class="relative w-full rounded border border-base-subtle cursor-crosshair
 		touch-none focus:outline-none focus:ring-2 focus:ring-primary"
-		style:width={`${size}px`}
-		style:height={`${size}px`}
+		style:height={`${height}px`}
 		style:background-image={GRADIENT}
 		style:background-blend-mode="screen"
 		onpointerdown={onPointerDown}
