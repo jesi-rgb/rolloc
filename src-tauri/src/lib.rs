@@ -7,6 +7,12 @@ mod process;
 mod raw;
 mod thumb;
 
+/// Exits the app and opens it again, so an installed update takes effect.
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) {
+  app.request_restart();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
@@ -23,6 +29,7 @@ pub fn run() {
       export::export_jpeg,
       export::export_native,
       export::export_image_native,
+      restart_app,
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {

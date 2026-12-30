@@ -3,6 +3,8 @@
  * Checks for updates on startup and exposes reactive state for UI.
  */
 
+import { invoke } from '@tauri-apps/api/core';
+import { flushAllPendingMeta } from '$lib/fs/sidecar';
 import type { Update } from '@tauri-apps/plugin-updater';
 
 /** True when running inside a Tauri WebView (not a plain browser). */
@@ -86,8 +88,7 @@ export async function checkForUpdate(): Promise<Update | null> {
 }
 
 /**
- * Download and install the available update.
- * The app will restart after installation.
+ * Download and install the available update, then reopen the app.
  */
 export async function installUpdate(): Promise<void> {
 	if (!availableUpdate) return;
@@ -96,8 +97,12 @@ export async function installUpdate(): Promise<void> {
 	error = null;
 
 	try {
-		// downloadAndInstall() will restart the app on completion
-		await availableUpdate.downloadAndInstall();
+		await availableUpdate.download();
+		await flushAllPendingMeta();
+		// On Windows install() exits the process and the installer reopens the app.
+		// On macOS and Linux it only replaces the files on disk, so we restart.
+		await availableUpdate.install();
+		await invoke('restart_app');
 	} catch (e) {
 		error = e instanceof Error ? e.message : String(e);
 		console.error('[updater] Failed to install update:', e);

@@ -1,10 +1,9 @@
 <script lang="ts">
 	import type { Component } from "svelte";
+	import UpdateDialog from "$lib/components/UpdateDialog.svelte";
 	import { getTheme, toggleTheme } from "$lib/theme.svelte";
 	import {
 		getAvailableUpdate,
-		isDownloading,
-		installUpdate,
 		checkForUpdate,
 		isChecking,
 		getError,
@@ -44,10 +43,11 @@
 
 	const theme = $derived(getTheme());
 	const update = $derived(getAvailableUpdate());
-	const downloading = $derived(isDownloading());
 	const checking = $derived(isChecking());
 	const updateError = $derived(getError());
 	const canCheck = $derived(updaterAvailable());
+
+	let updateDialogOpen = $state(false);
 
 	/** Type guard: is the key an IconKey object (not a bare Component)? */
 	function isIconKey(key: Key): key is IconKey {
@@ -191,17 +191,15 @@
 		<!-- Update available indicator -->
 		{#if update}
 			<button
-				onclick={installUpdate}
-				disabled={downloading}
-				aria-label={downloading ? "Installing update..." : `Update to ${update.version}`}
-				title={downloading ? "Installing update..." : `Update to ${update.version}`}
+				onclick={() => (updateDialogOpen = true)}
+				aria-haspopup="dialog"
+				aria-label="Update to {update.version}"
+				title="Update to {update.version}"
 				class="flex items-center gap-xs px-xs py-0.5 rounded text-xs
-				       {downloading
-					? 'text-content-muted cursor-wait'
-					: 'text-accent hover:bg-accent/10 transition-colors'}"
+				       text-accent hover:bg-accent/10 transition-colors"
 			>
-				<DownloadSimpleIcon size={14} class={downloading ? 'animate-bounce' : ''} />
-				<span>{downloading ? 'Installing...' : `v${update.version}`}</span>
+				<DownloadSimpleIcon size={14} />
+				<span>v{update.version}</span>
 			</button>
 		{:else if updateError}
 			<button
@@ -245,3 +243,7 @@
 		</button>
 	</div>
 </footer>
+
+{#if update && updateDialogOpen}
+	<UpdateDialog version={update.version} onClose={() => (updateDialogOpen = false)} />
+{/if}

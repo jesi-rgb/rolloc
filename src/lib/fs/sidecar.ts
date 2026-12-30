@@ -157,6 +157,20 @@ export async function flushPendingMeta(rollPath: string): Promise<void> {
 	await flushMeta(rollPath, pending.roll, pending.frames);
 }
 
+/**
+ * Flushes every pending debounced write. Call before the process exits.
+ * A failed write is logged, not thrown: IndexedDB still holds the data.
+ */
+export async function flushAllPendingMeta(): Promise<void> {
+	await Promise.all(
+		[...pendingWrites.keys()].map((rollPath) =>
+			flushPendingMeta(rollPath).catch((err: unknown) => {
+				console.error(`[sidecar] Failed to write meta.json for ${rollPath}:`, err);
+			}),
+		),
+	);
+}
+
 // ─── Thumb/preview cache ────────────────────────────────────────────────────
 
 async function blobToBytes(blob: Blob): Promise<Uint8Array> {
